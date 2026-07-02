@@ -97,6 +97,31 @@ function applyTags(text: string, vars: Record<string, string>): string {
   return out;
 }
 
+function randomInt(min: number, max: number): number {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/** e.g. 45586-KYLA-3568 — 5 digits, 4 random uppercase letters, 4 digits */
+function randomInvoice(): string {
+  const digits = (n: number) => String(randomInt(0, Math.pow(10, n) - 1)).padStart(n, "0");
+  const letters = Array.from({ length: 4 }, () => LETTERS[randomInt(0, LETTERS.length - 1)]).join("");
+  return `${digits(5)}-${letters}-${digits(4)}`;
+}
+
+/** Random integer between 11 and 15 (inclusive) */
+function randomNumberTag(): string {
+  return String(randomInt(11, 15));
+}
+
+/** Random amount between 200 and 899, with 2 decimal places e.g. 467.74 */
+function randomAmount(): string {
+  const whole = randomInt(200, 899);
+  const cents = randomInt(0, 99);
+  return `${whole}.${String(cents).padStart(2, "0")}`;
+}
+
 /** Renders an HTML string into a hidden container and converts it to a base64 PDF via jsPDF + html2canvas. */
 async function generatePdfBase64(html: string): Promise<string> {
   const { default: jsPDF } = await import("jspdf");
@@ -471,7 +496,13 @@ export function Home() {
     let successCount = 0;
     for (const raw of recipients) {
       const { name, email } = parseRecipientEntry(raw);
-      const vars: Record<string, string> = { EMAIL: email, NAME: name ?? capitalize(email.split("@")[0] ?? "") };
+      const vars: Record<string, string> = {
+        EMAIL: email,
+        NAME: name ?? capitalize(email.split("@")[0] ?? ""),
+        INVOICE: randomInvoice(),
+        NUMBER: randomNumberTag(),
+        AMOUNT: randomAmount(),
+      };
 
       const subject = applyTags(compose.subject, vars);
       const bodyOverride = perRecipientBody[email.toLowerCase()];
