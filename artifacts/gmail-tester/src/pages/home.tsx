@@ -181,6 +181,7 @@ export function Home() {
   const [perRecipientByWorkspace, setPerRecipientByWorkspace] = useState<Record<number, Record<string, string>>>({
     1: {},
   });
+  const [bodyLinesByWorkspace, setBodyLinesByWorkspace] = useState<Record<number, string[] | null>>({ 1: null });
 
   const compose = composeByWorkspace[activeWorkspaceId] ?? defaultCompose();
   const perRecipientBody = perRecipientByWorkspace[activeWorkspaceId] ?? {};
@@ -197,6 +198,7 @@ export function Home() {
     setWorkspaces((prev) => [...prev, { id: nextId, name: `Workspace ${nextId}` }]);
     setComposeByWorkspace((prev) => ({ ...prev, [nextId]: defaultCompose() }));
     setPerRecipientByWorkspace((prev) => ({ ...prev, [nextId]: {} }));
+    setBodyLinesByWorkspace((prev) => ({ ...prev, [nextId]: null }));
     setActiveWorkspaceId(nextId);
   };
 
@@ -447,7 +449,25 @@ export function Home() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => updateCompose("body", reader.result as string);
+    reader.onload = () => {
+      const text = reader.result as string;
+      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+
+      if (lines.length > 1) {
+        setBodyLinesByWorkspace((prev) => ({ ...prev, [activeWorkspaceId]: lines }));
+        updateCompose("body", lines[0]);
+        appendLogs([
+          {
+            level: "info",
+            message: `Loaded ${lines.length} body lines from ${file.name} — each recipient gets the next line, cycling back to line 1 after the last.`,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      } else {
+        setBodyLinesByWorkspace((prev) => ({ ...prev, [activeWorkspaceId]: null }));
+        updateCompose("body", text);
+      }
+    };
     reader.readAsText(file);
     e.target.value = "";
   };
@@ -493,7 +513,10 @@ export function Home() {
       { level: "info", message: `Starting bulk send to ${recipients.length} recipient(s)...`, timestamp: new Date().toISOString() },
     ]);
 
+    const bodyLines = bodyLinesByWorkspace[activeWorkspaceId] ?? null;
+
     let successCount = 0;
+    let lineIndex = 0;
     for (const raw of recipients) {
       const { name, email } = parseRecipientEntry(raw);
       const vars: Record<string, string> = {
@@ -506,7 +529,9 @@ export function Home() {
 
       const subject = applyTags(compose.subject, vars);
       const bodyOverride = perRecipientBody[email.toLowerCase()];
-      const body = applyTags(bodyOverride ?? compose.body, vars);
+      const cycledBody = bodyLines ? bodyLines[lineIndex % bodyLines.length] : compose.body;
+      const body = applyTags(bodyOverride ?? cycledBody, vars);
+      if (!bodyOverride && bodyLines) lineIndex++;
       const displayName = applyTags(compose.senderDisplayName, vars);
 
       let attachmentBase64: string | undefined;
@@ -811,6 +836,20 @@ export function Home() {
                 placeholder="Hello #NAME#,..."
                 className="h-32 text-sm"
               />
+              {bodyLinesByWorkspace[activeWorkspaceId] && (
+                <div className="flex items-center justify-between">
+                  <Badge variant="secondary" className="text-[11px]">
+                    {bodyLinesByWorkspace[activeWorkspaceId]!.length} body lines loaded — sent 1 per recipient, cycling back to line 1
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={() => setBodyLinesByWorkspace((prev) => ({ ...prev, [activeWorkspaceId]: null }))}
+                    className="text-[11px] text-muted-foreground underline hover:text-foreground"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               <p className="text-[11px] text-muted-foreground">
                 Or{" "}
                 <button type="button" onClick={() => perRecipientFileInputRef.current?.click()} className="underline hover:text-foreground">
