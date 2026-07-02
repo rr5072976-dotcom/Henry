@@ -8,7 +8,13 @@
 
 export interface EmailInput {
   from: string;
+  /** Optional sender display name shown in the From header */
+  displayName?: string;
   to: string;
   subject: string;
   body: string;
+  /** Optional base64-encoded PDF attachment content */
+  attachmentBase64?: string;
+  /** Filename for the optional PDF attachment (defaults to document.pdf) */
+  attachmentFilename?: string;
 }

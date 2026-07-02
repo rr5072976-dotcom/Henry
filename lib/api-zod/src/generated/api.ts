@@ -137,9 +137,12 @@ export const TestConnectionResponse = zod.object({
  */
 export const SendEmailBody = zod.object({
   "from": zod.string(),
+  "displayName": zod.string().optional().describe('Optional sender display name shown in the From header'),
   "to": zod.string(),
   "subject": zod.string(),
-  "body": zod.string()
+  "body": zod.string(),
+  "attachmentBase64": zod.string().optional().describe('Optional base64-encoded PDF attachment content'),
+  "attachmentFilename": zod.string().optional().describe('Filename for the optional PDF attachment (defaults to document.pdf)')
 })
 
 export const SendEmailResponse = zod.object({

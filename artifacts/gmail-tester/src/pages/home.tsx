@@ -1,8 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-import { format } from "date-fns";
+import { useState, useCallback, useEffect, useRef } from "react";
 
 import {
   useGetAuthStatus,
@@ -19,51 +15,30 @@ import {
 } from "@workspace/api-client-react";
 import { type LogEntry, LogPanel } from "@/components/log-panel";
 
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { useToast } from "@/hooks/use-toast";
 import {
-  TerminalSquare,
   Mail,
-  Key,
   ShieldCheck,
-  Zap,
   PowerOff,
-  ShieldAlert,
-  FileJson,
   ClipboardPaste,
+  UploadCloud,
+  Copy,
+  ChevronDown,
+  Settings2,
+  Tag,
+  FileText,
+  Paperclip,
+  Send,
+  Plus,
+  TerminalSquare,
+  Zap,
+  KeyRound,
 } from "lucide-react";
-
-// Users paste their own Google OAuth client credentials JSON here at runtime.
-// It is stored server-side (never hardcoded in source) so no secrets are baked into this app.
-const CREDENTIALS_PLACEHOLDER = JSON.stringify(
-  {
-    web: {
-      client_id: "YOUR_CLIENT_ID.apps.googleusercontent.com",
-      project_id: "your-project-id",
-      auth_uri: "https://accounts.google.com/o/oauth2/auth",
-      token_uri: "https://oauth2.googleapis.com/token",
-      auth_provider_x509_cert_url: "https://www.googleapis.com/oauth2/v1/certs",
-      client_secret: "YOUR_CLIENT_SECRET",
-      redirect_uris: ["https://your-app-domain/callback"],
-    },
-  },
-  null,
-  2,
-);
-
-const emailSchema = z.object({
-  from: z.string().email("Invalid email address").or(z.literal("")),
-  to: z.string().email("Invalid email address"),
-  subject: z.string().min(1, "Subject is required"),
-  body: z.string().min(1, "Body is required"),
-});
-
-type EmailFormValues = z.infer<typeof emailSchema>;
 
 // Helper to extract logs from any API response or error
 function extractLogs(result: any): LogEntry[] {
@@ -75,12 +50,94 @@ function extractLogs(result: any): LogEntry[] {
   return [];
 }
 
+interface ComposeFormState {
+  senderDisplayName: string;
+  to: string;
+  subject: string;
+  body: string;
+  pdfHtml: string;
+}
+
+function defaultCompose(): ComposeFormState {
+  return { senderDisplayName: "", to: "", subject: "", body: "", pdfHtml: "" };
+}
+
+interface Workspace {
+  id: number;
+  name: string;
+}
+
+const TEMPLATE_TAGS = ["NAME", "INVOICE", "NUMBER", "EMAIL", "AMOUNT"];
+
+function parseRecipients(text: string): string[] {
+  return text
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parseRecipientEntry(entry: string): { name?: string; email: string } {
+  const m = entry.match(/^(.*?)<(.+)>$/);
+  if (m) {
+    const name = m[1].trim().replace(/^"|"$/g, "");
+    return { name: name || undefined, email: m[2].trim() };
+  }
+  return { email: entry.trim() };
+}
+
+function capitalize(s: string): string {
+  return s.length ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+function applyTags(text: string, vars: Record<string, string>): string {
+  let out = text;
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.split(`#${k}#`).join(v);
+  }
+  return out;
+}
+
+/** Renders an HTML string into a hidden container and converts it to a base64 PDF via jsPDF + html2canvas. */
+async function generatePdfBase64(html: string): Promise<string> {
+  const { default: jsPDF } = await import("jspdf");
+  const container = document.createElement("div");
+  container.style.position = "fixed";
+  container.style.left = "-9999px";
+  container.style.top = "0";
+  container.style.width = "700px";
+  container.style.background = "#ffffff";
+  container.style.color = "#000000";
+  container.innerHTML = html;
+  document.body.appendChild(container);
+
+  try {
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+    await new Promise<void>((resolve, reject) => {
+      try {
+        doc.html(container, {
+          callback: () => resolve(),
+          x: 20,
+          y: 20,
+          width: 550,
+          windowWidth: 700,
+        });
+      } catch (e) {
+        reject(e);
+      }
+    });
+    const dataUri = doc.output("datauristring");
+    return dataUri.split(",")[1] ?? "";
+  } finally {
+    document.body.removeChild(container);
+  }
+}
+
 export function Home() {
   const { toast } = useToast();
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [credentialsJson, setCredentialsJson] = useState("");
   const [isPolling, setIsPolling] = useState(false);
+  const [authEmail, setAuthEmail] = useState<string | null>(null);
 
   const appendLogs = useCallback((newLogs: LogEntry[]) => {
     if (newLogs.length > 0) {
@@ -88,7 +145,39 @@ export function Home() {
     }
   }, []);
 
-  // 1. Auth Status (polling enabled conditionally)
+  // ---------------------------------------------------------------------
+  // Workspaces (each holds its own compose form + per-recipient overrides)
+  // ---------------------------------------------------------------------
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([{ id: 1, name: "Workspace 1" }]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState(1);
+  const [composeByWorkspace, setComposeByWorkspace] = useState<Record<number, ComposeFormState>>({
+    1: defaultCompose(),
+  });
+  const [perRecipientByWorkspace, setPerRecipientByWorkspace] = useState<Record<number, Record<string, string>>>({
+    1: {},
+  });
+
+  const compose = composeByWorkspace[activeWorkspaceId] ?? defaultCompose();
+  const perRecipientBody = perRecipientByWorkspace[activeWorkspaceId] ?? {};
+
+  const updateCompose = (field: keyof ComposeFormState, value: string) => {
+    setComposeByWorkspace((prev) => ({
+      ...prev,
+      [activeWorkspaceId]: { ...(prev[activeWorkspaceId] ?? defaultCompose()), [field]: value },
+    }));
+  };
+
+  const addWorkspace = () => {
+    const nextId = Math.max(...workspaces.map((w) => w.id)) + 1;
+    setWorkspaces((prev) => [...prev, { id: nextId, name: `Workspace ${nextId}` }]);
+    setComposeByWorkspace((prev) => ({ ...prev, [nextId]: defaultCompose() }));
+    setPerRecipientByWorkspace((prev) => ({ ...prev, [nextId]: {} }));
+    setActiveWorkspaceId(nextId);
+  };
+
+  // ---------------------------------------------------------------------
+  // Auth status
+  // ---------------------------------------------------------------------
   const { data: authStatus, refetch: refetchAuth } = useGetAuthStatus({
     query: {
       enabled: true,
@@ -97,7 +186,6 @@ export function Home() {
     },
   });
 
-  // Stop polling once authenticated
   useEffect(() => {
     if (isPolling && authStatus?.authenticated) {
       setIsPolling(false);
@@ -105,13 +193,40 @@ export function Home() {
     }
   }, [authStatus?.authenticated, isPolling, toast]);
 
-  // 2. Upload Credentials
+  const isAuth = !!authStatus?.authenticated;
+  const hasCreds = !!authStatus?.hasCredentials;
+
+  // Fetch the authenticated email once signed in
+  const { refetch: getTokenInfo, isFetching: isGettingToken } = useGetTokenInfo({
+    query: { enabled: false, queryKey: getGetTokenInfoQueryKey() },
+  });
+
+  useEffect(() => {
+    if (isAuth && !authEmail) {
+      getTokenInfo().then((res) => {
+        if (res.data) {
+          appendLogs(res.data.logs);
+          setAuthEmail(res.data.email);
+        }
+      });
+    }
+    if (!isAuth) setAuthEmail(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuth]);
+
+  // ---------------------------------------------------------------------
+  // Credentials upload (drag & drop / click to browse)
+  // ---------------------------------------------------------------------
+  const [isDragOver, setIsDragOver] = useState(false);
+  const credentialsFileInputRef = useRef<HTMLInputElement>(null);
+
   const uploadCreds = useUploadCredentials({
     mutation: {
       onSuccess: (data) => {
         appendLogs(data.logs);
         toast({ title: "Credentials Uploaded" });
         refetchAuth();
+        setSetupOpen(false);
       },
       onError: (err: any) => {
         appendLogs(extractLogs(err));
@@ -124,19 +239,32 @@ export function Home() {
     },
   });
 
-  const handleUploadCredentials = () => {
-    try {
-      const parsed = JSON.parse(credentialsJson);
-      uploadCreds.mutate({ data: { credentials: parsed } });
-    } catch (e) {
-      toast({ title: "Invalid JSON", variant: "destructive" });
-      appendLogs([
-        { level: "error", message: "Failed to parse credentials JSON.", timestamp: new Date().toISOString() },
-      ]);
-    }
+  const readCredentialsFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result as string);
+        uploadCreds.mutate({ data: { credentials: parsed } });
+      } catch {
+        toast({ title: "Invalid JSON file", variant: "destructive" });
+        appendLogs([
+          { level: "error", message: `Failed to parse ${file.name} as JSON.`, timestamp: new Date().toISOString() },
+        ]);
+      }
+    };
+    reader.readAsText(file);
   };
 
-  // 3. Start Auth
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) readCredentialsFile(file);
+  };
+
+  // ---------------------------------------------------------------------
+  // Sign in / out
+  // ---------------------------------------------------------------------
   const { refetch: startAuth, isFetching: isStartingAuth } = useStartAuth({
     query: { enabled: false, queryKey: getStartAuthQueryKey() },
   });
@@ -160,7 +288,6 @@ export function Home() {
     }
   };
 
-  // 4. Logout
   const logout = useLogout({
     mutation: {
       onSuccess: (data) => {
@@ -175,7 +302,7 @@ export function Home() {
     },
   });
 
-  // 5. Test Connection
+  // Diagnostics
   const { refetch: testConn, isFetching: isTesting } = useTestConnection({
     query: { enabled: false, queryKey: getTestConnectionQueryKey() },
   });
@@ -185,11 +312,11 @@ export function Home() {
       const res = await testConn();
       if (res.data) {
         appendLogs(res.data.logs);
-        if (res.data.success) {
-          toast({ title: "Connection Successful" });
-        } else {
-          toast({ title: "Connection Failed", description: res.data.message, variant: "destructive" });
-        }
+        toast(
+          res.data.success
+            ? { title: "Connection Successful" }
+            : { title: "Connection Failed", description: res.data.message, variant: "destructive" },
+        );
       } else if (res.error) {
         appendLogs(extractLogs(res.error));
         toast({ title: "Connection Error", variant: "destructive" });
@@ -199,55 +326,9 @@ export function Home() {
     }
   };
 
-  // 6. View Token Info
-  const { refetch: getTokenInfo, isFetching: isGettingToken } = useGetTokenInfo({
-    query: { enabled: false, queryKey: getGetTokenInfoQueryKey() },
-  });
-
-  const handleGetTokenInfo = async () => {
-    try {
-      const res = await getTokenInfo();
-      if (res.data) {
-        appendLogs(res.data.logs);
-        toast({ title: "Token info fetched" });
-      } else if (res.error) {
-        appendLogs(extractLogs(res.error));
-        toast({ title: "Failed to fetch token info", variant: "destructive" });
-      }
-    } catch (e: any) {
-      appendLogs(extractLogs(e));
-    }
-  };
-
-  // 7. Send Email
-  const form = useForm<EmailFormValues>({
-    resolver: zodResolver(emailSchema),
-    defaultValues: { from: "", to: "", subject: "", body: "" },
-  });
-
-  const sendEmail = useSendEmail({
-    mutation: {
-      onSuccess: (data) => {
-        appendLogs(data.logs);
-        if (data.success) {
-          toast({ title: "Email sent successfully", description: `Message ID: ${data.messageId}` });
-          form.reset();
-        } else {
-          toast({ title: "Failed to send email", variant: "destructive" });
-        }
-      },
-      onError: (err: any) => {
-        appendLogs(extractLogs(err));
-        toast({ title: "Send Error", variant: "destructive" });
-      },
-    },
-  });
-
-  const onSubmitEmail = (values: EmailFormValues) => {
-    sendEmail.mutate({ data: values });
-  };
-
-  // 8. Manual code exchange (fallback for when a device can't reach the callback URL)
+  // ---------------------------------------------------------------------
+  // Manual code exchange fallback
+  // ---------------------------------------------------------------------
   const [manualUrl, setManualUrl] = useState("");
   const [isManualExchanging, setIsManualExchanging] = useState(false);
 
@@ -265,11 +346,7 @@ export function Home() {
     }
 
     if (!code) {
-      toast({
-        title: "No code found",
-        description: "Paste the full redirect URL or the code= value.",
-        variant: "destructive",
-      });
+      toast({ title: "No code found", description: "Paste the full redirect URL or the code= value.", variant: "destructive" });
       return;
     }
 
@@ -301,232 +378,469 @@ export function Home() {
     }
   };
 
-  const isAuth = authStatus?.authenticated;
-  const hasCreds = authStatus?.hasCredentials;
+  // ---------------------------------------------------------------------
+  // Template tag insertion (tracks last-focused field)
+  // ---------------------------------------------------------------------
+  type FocusTarget = "senderDisplayName" | "subject" | "body";
+  const lastFocusRef = useRef<FocusTarget>("body");
+  const senderNameInputRef = useRef<HTMLInputElement>(null);
+  const subjectInputRef = useRef<HTMLInputElement>(null);
+  const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const insertTagAtCursor = (tag: string) => {
+    const target = lastFocusRef.current;
+    const tagText = `#${tag}#`;
+    const el: HTMLInputElement | HTMLTextAreaElement | null =
+      target === "senderDisplayName"
+        ? senderNameInputRef.current
+        : target === "subject"
+          ? subjectInputRef.current
+          : bodyTextareaRef.current;
+    const current = compose[target];
+
+    if (el && typeof el.selectionStart === "number") {
+      const start = el.selectionStart;
+      const end = el.selectionEnd ?? start;
+      const next = current.slice(0, start) + tagText + current.slice(end);
+      updateCompose(target, next);
+      requestAnimationFrame(() => {
+        el.focus();
+        el.selectionStart = el.selectionEnd = start + tagText.length;
+      });
+    } else {
+      updateCompose(target, current + tagText);
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // Import TXT — body, and per-recipient overrides
+  // ---------------------------------------------------------------------
+  const bodyFileInputRef = useRef<HTMLInputElement>(null);
+  const perRecipientFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImportTxt = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => updateCompose("body", reader.result as string);
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+
+  const handleImportPerRecipientTxt = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const key = file.name.replace(/\.txt$/i, "").toLowerCase();
+        setPerRecipientByWorkspace((prev) => ({
+          ...prev,
+          [activeWorkspaceId]: { ...(prev[activeWorkspaceId] ?? {}), [key]: reader.result as string },
+        }));
+        appendLogs([
+          { level: "info", message: `Loaded custom body for "${key}" from ${file.name}`, timestamp: new Date().toISOString() },
+        ]);
+      };
+      reader.readAsText(file);
+    });
+    e.target.value = "";
+  };
+
+  // ---------------------------------------------------------------------
+  // Send
+  // ---------------------------------------------------------------------
+  const sendEmail = useSendEmail();
+  const [isSending, setIsSending] = useState(false);
+  const recipients = parseRecipients(compose.to);
+
+  const handleSendAll = async () => {
+    if (!authEmail) {
+      toast({ title: "Sign in first", variant: "destructive" });
+      return;
+    }
+    if (recipients.length === 0) {
+      toast({ title: "Enter at least one recipient", variant: "destructive" });
+      return;
+    }
+
+    setIsSending(true);
+    appendLogs([
+      { level: "info", message: `Starting bulk send to ${recipients.length} recipient(s)...`, timestamp: new Date().toISOString() },
+    ]);
+
+    let successCount = 0;
+    for (const raw of recipients) {
+      const { name, email } = parseRecipientEntry(raw);
+      const vars: Record<string, string> = { EMAIL: email, NAME: name ?? capitalize(email.split("@")[0] ?? "") };
+
+      const subject = applyTags(compose.subject, vars);
+      const bodyOverride = perRecipientBody[email.toLowerCase()];
+      const body = applyTags(bodyOverride ?? compose.body, vars);
+      const displayName = applyTags(compose.senderDisplayName, vars);
+
+      let attachmentBase64: string | undefined;
+      if (compose.pdfHtml.trim()) {
+        try {
+          const html = applyTags(compose.pdfHtml, vars);
+          attachmentBase64 = await generatePdfBase64(html);
+        } catch (e) {
+          appendLogs([
+            { level: "error", message: `PDF generation failed for ${email}: ${(e as Error).message}`, timestamp: new Date().toISOString() },
+          ]);
+        }
+      }
+
+      try {
+        const res = await sendEmail.mutateAsync({
+          data: {
+            from: authEmail,
+            displayName: displayName || undefined,
+            to: email,
+            subject,
+            body,
+            attachmentBase64,
+            attachmentFilename: attachmentBase64 ? "document.pdf" : undefined,
+          },
+        });
+        appendLogs(res.logs);
+        if (res.success) successCount++;
+      } catch (err) {
+        appendLogs(extractLogs(err));
+      }
+    }
+
+    setIsSending(false);
+    toast({
+      title: `Sent ${successCount}/${recipients.length} email(s)`,
+      variant: successCount === recipients.length ? "default" : "destructive",
+    });
+    if (successCount === recipients.length) {
+      updateCompose("to", "");
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // Collapsible section state
+  // ---------------------------------------------------------------------
+  const [setupOpen, setSetupOpen] = useState(!hasCreds);
+  const [logsOpen, setLogsOpen] = useState(false);
+
+  useEffect(() => {
+    if (hasCreds) setSetupOpen(false);
+  }, [hasCreds]);
+
+  const redirectUri = `${window.location.origin}/callback`;
+  const handleCopyRedirect = () => {
+    navigator.clipboard.writeText(redirectUri);
+    toast({ title: "Copied to clipboard" });
+  };
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col font-sans">
       <header className="h-14 border-b border-border bg-card px-4 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded bg-primary/10 flex items-center justify-center">
-            <TerminalSquare className="w-5 h-5 text-primary" />
+          <div className="w-8 h-8 rounded-md bg-primary/15 flex items-center justify-center">
+            <Mail className="w-4 h-4 text-primary" />
           </div>
-          <h1 className="font-semibold text-sm tracking-tight text-card-foreground">Gmail API Tester</h1>
+          <div>
+            <h1 className="font-semibold text-sm leading-none text-foreground">Gmail API Tester</h1>
+            <p className="text-[11px] text-muted-foreground leading-none mt-1">devtool/sender</p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {isAuth ? (
-            <Badge variant="outline" className="border-green-500/30 text-green-400 bg-green-500/10">
-              <ShieldCheck className="w-3 h-3 mr-1" /> Authenticated
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="border-red-500/30 text-red-400 bg-red-500/10">
-              <ShieldAlert className="w-3 h-3 mr-1" /> Not Authenticated
-            </Badge>
+        <div className="flex items-center gap-2">
+          {isAuth && (
+            <>
+              <Button size="icon" variant="ghost" onClick={handleTestConnection} disabled={isTesting} title="Test connection" className="h-8 w-8">
+                <Zap className="w-4 h-4" />
+              </Button>
+              <Button size="icon" variant="ghost" onClick={() => getTokenInfo()} disabled={isGettingToken} title="View token info" className="h-8 w-8">
+                <KeyRound className="w-4 h-4" />
+              </Button>
+            </>
           )}
-          {authStatus?.email && (
-            <span className="text-xs text-muted-foreground font-mono">{authStatus.email}</span>
+          <Badge
+            variant="outline"
+            className={
+              isAuth
+                ? "border-green-500/30 text-green-400 bg-green-500/10"
+                : "border-border text-muted-foreground bg-muted/30"
+            }
+          >
+            {isAuth ? `Signed in${authEmail ? ` as ${authEmail}` : ""}` : "Not signed in"}
+          </Badge>
+          <Button size="sm" onClick={handleSignIn} disabled={!hasCreds || isAuth || isStartingAuth || isPolling}>
+            <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
+            {isPolling ? "Waiting for Auth..." : "Sign In with Google"}
+          </Button>
+          {isAuth && (
+            <Button size="icon" variant="ghost" onClick={() => logout.mutate()} disabled={logout.isPending} title="Sign out" className="h-8 w-8">
+              <PowerOff className="w-4 h-4" />
+            </Button>
           )}
         </div>
       </header>
 
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-4 p-4 min-h-0 overflow-y-auto">
-        <div className="flex flex-col gap-4">
-          <Card className="flex-shrink-0">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2">
-                <FileJson className="w-4 h-4 text-muted-foreground" />
-                <CardTitle>OAuth Credentials</CardTitle>
-              </div>
-              <CardDescription>
-                Paste your own Google OAuth 2.0 client credentials JSON (from Google Cloud Console).
-                Nothing is pre-filled — your credentials are stored only on this server.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-3">
-                <Textarea
-                  className="h-32 text-xs bg-black/50 border-border/50"
-                  value={credentialsJson}
-                  onChange={(e) => setCredentialsJson(e.target.value)}
-                  placeholder={CREDENTIALS_PLACEHOLDER}
-                />
-                <div className="flex justify-between items-center">
-                  <Badge variant={hasCreds ? "default" : "secondary"}>
-                    {hasCreds ? "Credentials Loaded" : "No Credentials"}
-                  </Badge>
-                  <Button onClick={handleUploadCredentials} disabled={uploadCreds.isPending || !credentialsJson.trim()} size="sm">
-                    {uploadCreds.isPending ? "Loading..." : "Load Credentials"}
-                  </Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+      <div className="border-b border-border bg-card/60 px-4 flex items-center gap-1 h-9 shrink-0 overflow-x-auto">
+        {workspaces.map((w) => (
+          <button
+            key={w.id}
+            onClick={() => setActiveWorkspaceId(w.id)}
+            className={`px-3 h-7 text-xs rounded-t-md border-b-2 transition-colors ${
+              w.id === activeWorkspaceId
+                ? "border-primary text-foreground bg-background"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {w.name}
+          </button>
+        ))}
+        <button onClick={addWorkspace} className="px-2 h-7 text-xs text-muted-foreground hover:text-foreground flex items-center gap-1">
+          <Plus className="w-3 h-3" /> Add Tab
+        </button>
+      </div>
 
-          <Card className="flex-shrink-0">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2">
-                <Key className="w-4 h-4 text-muted-foreground" />
-                <CardTitle>Authentication</CardTitle>
-              </div>
-              <CardDescription>Authorize access to your Gmail account.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex gap-2">
-                <Button
-                  onClick={handleSignIn}
-                  disabled={!hasCreds || isAuth || isStartingAuth || isPolling}
-                  className="flex-1"
-                >
-                  <ShieldCheck className="w-4 h-4 mr-2" />
-                  {isPolling ? "Waiting for Auth..." : "Sign In with Google"}
-                </Button>
-                <Button
-                  variant="destructive"
-                  onClick={() => logout.mutate()}
-                  disabled={!isAuth || logout.isPending}
-                  size="icon"
-                  title="Sign Out"
-                >
-                  <PowerOff className="w-4 h-4" />
-                </Button>
-              </div>
-
-              {authStatus?.expiresAt && (
-                <p className="text-xs text-muted-foreground mt-3 font-mono">
-                  Token expires: {format(new Date(authStatus.expiresAt), "PPpp")}
-                </p>
-              )}
-
-              {!isAuth && (
-                <div className="mt-4 pt-4 border-t border-border/50">
-                  <p className="text-xs text-muted-foreground mb-2 flex items-center gap-1">
-                    <ClipboardPaste className="w-3 h-3" />
-                    <span>Redirect didn't reach this device? Copy the URL from the browser bar and paste it here:</span>
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-3xl mx-auto p-4 space-y-4">
+          <Collapsible open={setupOpen} onOpenChange={setSetupOpen}>
+            <div className="rounded-lg border border-border bg-card">
+              <CollapsibleTrigger asChild>
+                <button className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-foreground">
+                  <span className="flex items-center gap-2">
+                    <Settings2 className="w-4 h-4 text-muted-foreground" /> Setup Guide &amp; Credentials
+                  </span>
+                  <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${setupOpen ? "rotate-180" : ""}`} />
+                </button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="px-4 pb-4 space-y-4 text-sm">
+                <div>
+                  <p className="font-medium text-foreground mb-1">1. Create OAuth Credentials</p>
+                  <p className="text-muted-foreground text-xs leading-relaxed">
+                    Go to the Google Cloud Console, create a project, configure the OAuth consent screen, then create OAuth 2.0
+                    Client IDs for a Web Application.
                   </p>
-                  <div className="flex gap-2">
-                    <Input
-                      className="text-xs font-mono flex-1"
-                      placeholder="https://…/callback?code=4/0A… or just the code"
-                      value={manualUrl}
-                      onChange={(e) => setManualUrl(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleManualExchange()}
-                    />
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={handleManualExchange}
-                      disabled={!manualUrl.trim() || isManualExchanging || !hasCreds}
-                    >
-                      {isManualExchanging ? "Exchanging…" : "Submit"}
+                </div>
+
+                <div>
+                  <p className="font-medium text-foreground mb-1">2. Add Authorized Redirect URI</p>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 text-xs bg-muted/60 border border-border rounded px-2 py-1.5 overflow-x-auto whitespace-nowrap text-foreground/90">
+                      {redirectUri}
+                    </code>
+                    <Button size="icon" variant="outline" onClick={handleCopyRedirect} className="shrink-0">
+                      <Copy className="w-3.5 h-3.5" />
                     </Button>
                   </div>
                 </div>
-              )}
-            </CardContent>
-          </Card>
 
-          <Card className="flex-shrink-0">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2">
-                <Zap className="w-4 h-4 text-muted-foreground" />
-                <CardTitle>Diagnostics</CardTitle>
-              </div>
-              <CardDescription>Test the established connection.</CardDescription>
-            </CardHeader>
-            <CardContent className="flex gap-2">
-              <Button variant="outline" onClick={handleTestConnection} disabled={!isAuth || isTesting} className="flex-1">
-                Test Connection
-              </Button>
-              <Button variant="outline" onClick={handleGetTokenInfo} disabled={!isAuth || isGettingToken} className="flex-1">
-                View Token Info
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="flex flex-col gap-4 h-full">
-          <Card className="flex-shrink-0">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-muted-foreground" />
-                <CardTitle>Compose Email</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <Form {...form}>
-                <form onSubmit={form.handleSubmit(onSubmitEmail)} className="space-y-3">
-                  <div className="grid grid-cols-2 gap-3">
-                    <FormField
-                      control={form.control}
-                      name="from"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>From</FormLabel>
-                          <FormControl>
-                            <Input placeholder={authStatus?.email || "me@gmail.com"} {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="to"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>To</FormLabel>
-                          <FormControl>
-                            <Input placeholder="recipient@example.com" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
+                <div>
+                  <p className="font-medium text-foreground mb-1">3. Upload Credentials JSON</p>
+                  <p className="text-muted-foreground text-xs mb-2">
+                    Download the JSON file from Google Cloud Console and drop it below. The file is read once and stored
+                    securely on the server — its contents are never displayed.
+                  </p>
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragOver(true);
+                    }}
+                    onDragLeave={() => setIsDragOver(false)}
+                    onDrop={handleDrop}
+                    onClick={() => credentialsFileInputRef.current?.click()}
+                    className={`rounded-lg border-2 border-dashed flex flex-col items-center justify-center py-8 cursor-pointer transition-colors ${
+                      isDragOver ? "border-primary bg-primary/5" : "border-border hover:border-muted-foreground/40"
+                    }`}
+                  >
+                    <UploadCloud className="w-6 h-6 text-muted-foreground mb-2" />
+                    <p className="text-sm text-foreground">Drop credentials.json here</p>
+                    <p className="text-xs text-muted-foreground mt-1">or click to browse</p>
+                    <input
+                      ref={credentialsFileInputRef}
+                      type="file"
+                      accept="application/json"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) readCredentialsFile(f);
+                        e.target.value = "";
+                      }}
                     />
                   </div>
-
-                  <FormField
-                    control={form.control}
-                    name="subject"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Subject</FormLabel>
-                        <FormControl>
-                          <Input placeholder="Test Subject" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name="body"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Body</FormLabel>
-                        <FormControl>
-                          <Textarea placeholder="Hello from the API..." className="h-24" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <div className="flex justify-end pt-1">
-                    <Button type="submit" disabled={!isAuth || sendEmail.isPending}>
-                      <Mail className="w-4 h-4 mr-2" />
-                      {sendEmail.isPending ? "Sending..." : "Send Email"}
-                    </Button>
+                  <div className="flex items-center justify-between mt-2">
+                    <Badge variant={hasCreds ? "default" : "secondary"} className="text-[11px]">
+                      {hasCreds ? "Credentials loaded" : "No credentials loaded"}
+                    </Badge>
+                    {uploadCreds.isPending && <span className="text-xs text-muted-foreground">Uploading…</span>}
                   </div>
-                </form>
-              </Form>
-            </CardContent>
-          </Card>
+                </div>
 
-          <div className="flex-1 min-h-[300px]">
-            <LogPanel logs={logs} />
+                {!isAuth && hasCreds && (
+                  <div className="pt-2 border-t border-border/60">
+                    <p className="text-xs text-muted-foreground mb-2 flex items-center gap-1">
+                      <ClipboardPaste className="w-3 h-3" />
+                      <span>Redirect didn't reach this device? Paste the URL or code here:</span>
+                    </p>
+                    <div className="flex gap-2">
+                      <Input
+                        className="text-xs font-mono flex-1"
+                        placeholder="https://…/callback?code=4/0A… or just the code"
+                        value={manualUrl}
+                        onChange={(e) => setManualUrl(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && handleManualExchange()}
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={handleManualExchange}
+                        disabled={!manualUrl.trim() || isManualExchanging}
+                      >
+                        {isManualExchanging ? "Exchanging…" : "Submit"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </CollapsibleContent>
+            </div>
+          </Collapsible>
+
+          <div className="rounded-lg border border-border bg-card p-4 space-y-4">
+            <h2 className="text-sm font-medium text-foreground flex items-center gap-2">
+              <Mail className="w-4 h-4 text-muted-foreground" /> Compose &amp; Send
+            </h2>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">From (Gmail account)</label>
+              <Input readOnly value={authEmail ?? ""} placeholder={isAuth ? "Loading…" : "Sign in to see your address"} className="bg-muted/40 text-sm" />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                Sender Display Name <span className="text-muted-foreground/70 font-normal">(optional — tags like #NAME# work here too)</span>
+              </label>
+              <Input
+                ref={senderNameInputRef}
+                value={compose.senderDisplayName}
+                onFocus={() => (lastFocusRef.current = "senderDisplayName")}
+                onChange={(e) => updateCompose("senderDisplayName", e.target.value)}
+                placeholder="e.g. Acme Support"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">To (recipients)</label>
+              <Textarea
+                value={compose.to}
+                onChange={(e) => updateCompose("to", e.target.value)}
+                placeholder={"email1@example.com\nemail2@example.com"}
+                className="h-20 text-sm font-mono"
+              />
+              <p className="text-[11px] text-muted-foreground">Newline, comma, or semicolon separated.</p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1">
+                <Tag className="w-3 h-3" /> Template Tags:
+              </span>
+              {TEMPLATE_TAGS.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => insertTagAtCursor(tag)}
+                  className="text-[11px] font-mono px-2 py-0.5 rounded border border-border bg-muted/50 text-foreground/80 hover:bg-muted transition-colors"
+                >
+                  #{tag}#
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">Subject</label>
+              <Input
+                ref={subjectInputRef}
+                value={compose.subject}
+                onFocus={() => (lastFocusRef.current = "subject")}
+                onChange={(e) => updateCompose("subject", e.target.value)}
+                placeholder="Test Subject"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-muted-foreground">Body</label>
+                <Button type="button" size="sm" variant="outline" onClick={() => bodyFileInputRef.current?.click()} className="h-7 text-xs">
+                  <FileText className="w-3.5 h-3.5 mr-1.5" /> Import TXT
+                </Button>
+                <input ref={bodyFileInputRef} type="file" accept=".txt,text/plain" className="hidden" onChange={handleImportTxt} />
+              </div>
+              <Textarea
+                ref={bodyTextareaRef}
+                value={compose.body}
+                onFocus={() => (lastFocusRef.current = "body")}
+                onChange={(e) => updateCompose("body", e.target.value)}
+                placeholder="Hello #NAME#,..."
+                className="h-32 text-sm"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Or{" "}
+                <button type="button" onClick={() => perRecipientFileInputRef.current?.click()} className="underline hover:text-foreground">
+                  import a .txt file
+                </button>{" "}
+                to send a different body to each recipient (name the file after the recipient's email).
+              </p>
+              <input
+                ref={perRecipientFileInputRef}
+                type="file"
+                accept=".txt,text/plain"
+                multiple
+                className="hidden"
+                onChange={handleImportPerRecipientTxt}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                <Paperclip className="w-3.5 h-3.5" /> PDF Attachment <span className="text-muted-foreground/70 font-normal">(optional)</span>
+              </label>
+              <p className="text-[11px] text-muted-foreground">
+                Paste HTML below. Tags like #NAME# are replaced per recipient before rendering. Attached as{" "}
+                <span className="font-mono">document.pdf</span>.
+              </p>
+              <Textarea
+                value={compose.pdfHtml}
+                onChange={(e) => updateCompose("pdfHtml", e.target.value)}
+                placeholder={"<!DOCTYPE html>\n<html>\n<body>\n  <h1>Hello!</h1>\n</body>\n</html>"}
+                className="h-28 text-xs font-mono"
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <p className="text-[11px] text-muted-foreground">
+                {recipients.length === 0 ? "Enter recipients above" : `${recipients.length} recipient(s) ready`}
+              </p>
+              <Button onClick={handleSendAll} disabled={!isAuth || isSending || recipients.length === 0}>
+                <Send className="w-4 h-4 mr-2" />
+                {isSending ? "Sending…" : "Send"}
+              </Button>
+            </div>
           </div>
+
+          <Collapsible open={logsOpen} onOpenChange={setLogsOpen}>
+            <div className="rounded-lg border border-border bg-card">
+              <CollapsibleTrigger asChild>
+                <button className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-foreground">
+                  <span className="flex items-center gap-2">
+                    <TerminalSquare className="w-4 h-4 text-muted-foreground" /> System Logs
+                  </span>
+                  <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${logsOpen ? "rotate-180" : ""}`} />
+                </button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="px-4 pb-4">
+                <div className="h-72">
+                  <LogPanel logs={logs} />
+                </div>
+              </CollapsibleContent>
+            </div>
+          </Collapsible>
         </div>
       </div>
     </div>

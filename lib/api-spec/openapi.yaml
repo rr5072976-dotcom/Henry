@@ -224,12 +224,21 @@ components:
       properties:
         from:
           type: string
+        displayName:
+          type: string
+          description: Optional sender display name shown in the From header
         to:
           type: string
         subject:
           type: string
         body:
           type: string
+        attachmentBase64:
+          type: string
+          description: Optional base64-encoded PDF attachment content
+        attachmentFilename:
+          type: string
+          description: Filename for the optional PDF attachment (defaults to document.pdf)
       required:
         - from
         - to

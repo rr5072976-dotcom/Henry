@@ -513,11 +513,14 @@ router.post("/send", async (req: Request, res: Response) => {
   try {
     logs.push(log("info", "Preparing Gmail API send request..."));
 
-    const { from, to, subject, body } = req.body as {
+    const { from, displayName, to, subject, body, attachmentBase64, attachmentFilename } = req.body as {
       from?: string;
+      displayName?: string;
       to?: string;
       subject?: string;
       body?: string;
+      attachmentBase64?: string;
+      attachmentFilename?: string;
     };
 
     const missing = ["from", "to", "subject", "body"].filter((k) => !req.body[k]);
@@ -527,10 +530,15 @@ router.post("/send", async (req: Request, res: Response) => {
       return;
     }
 
-    logs.push(log("info", `From    : ${from}`));
+    const fromHeader = displayName ? `"${displayName.replace(/"/g, "'")}" <${from}>` : from;
+
+    logs.push(log("info", `From    : ${fromHeader}`));
     logs.push(log("info", `To      : ${to}`));
     logs.push(log("info", `Subject : ${subject}`));
     logs.push(log("info", `Body    : ${body!.length} characters`));
+    if (attachmentBase64) {
+      logs.push(log("info", `Attachment: ${attachmentFilename || "document.pdf"} (${attachmentBase64.length} base64 chars)`));
+    }
 
     const credentials = loadCredentials();
     if (!credentials) {
@@ -550,15 +558,46 @@ router.post("/send", async (req: Request, res: Response) => {
     oauth2Client.setCredentials(token as Parameters<typeof oauth2Client.setCredentials>[0]);
 
     logs.push(log("info", "Building RFC 2822 MIME message..."));
-    const mime = [
-      `MIME-Version: 1.0`,
-      `From: ${from}`,
-      `To: ${to}`,
-      `Subject: ${subject}`,
-      `Content-Type: text/plain; charset=utf-8`,
-      ``,
-      body,
-    ].join("\r\n");
+
+    let mime: string;
+    if (attachmentBase64) {
+      const boundary = `boundary_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const filename = attachmentFilename || "document.pdf";
+      const cleanBase64 = attachmentBase64.replace(/^data:.*;base64,/, "");
+      const wrappedBase64 = cleanBase64.match(/.{1,76}/g)?.join("\r\n") ?? cleanBase64;
+      mime = [
+        `MIME-Version: 1.0`,
+        `From: ${fromHeader}`,
+        `To: ${to}`,
+        `Subject: ${subject}`,
+        `Content-Type: multipart/mixed; boundary="${boundary}"`,
+        ``,
+        `--${boundary}`,
+        `Content-Type: text/plain; charset=utf-8`,
+        ``,
+        body,
+        ``,
+        `--${boundary}`,
+        `Content-Type: application/pdf; name="${filename}"`,
+        `Content-Disposition: attachment; filename="${filename}"`,
+        `Content-Transfer-Encoding: base64`,
+        ``,
+        wrappedBase64,
+        ``,
+        `--${boundary}--`,
+      ].join("\r\n");
+      logs.push(log("info", `Attached ${filename} as multipart/mixed part`));
+    } else {
+      mime = [
+        `MIME-Version: 1.0`,
+        `From: ${fromHeader}`,
+        `To: ${to}`,
+        `Subject: ${subject}`,
+        `Content-Type: text/plain; charset=utf-8`,
+        ``,
+        body,
+      ].join("\r\n");
+    }
 
     const raw = Buffer.from(mime)
       .toString("base64")
