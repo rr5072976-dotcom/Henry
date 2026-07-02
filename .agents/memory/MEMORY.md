@@ -1,0 +1,1 @@
+- [Importing external repos with leaked secrets](importing-repos-with-secrets.md) — never copy hardcoded OAuth/API secrets or credential files; convert to runtime user-provided input.
