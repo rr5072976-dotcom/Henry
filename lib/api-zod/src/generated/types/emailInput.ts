@@ -7,6 +7,8 @@
  */
 
 export interface EmailInput {
+  /** Identifies which workspace's Gmail connection to send with */
+  workspaceId?: string;
   from: string;
   /** Optional sender display name shown in the From header */
   displayName?: string;

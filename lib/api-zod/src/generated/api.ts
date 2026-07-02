@@ -21,6 +21,7 @@ export const HealthCheckResponse = zod.object({
  * @summary Upload Google OAuth credentials JSON
  */
 export const UploadCredentialsBody = zod.object({
+  "workspaceId": zod.string().describe('Identifies which workspace\'s credentials store to write to'),
   "credentials": zod.object({
 
 }).passthrough().describe('Raw Google OAuth credentials JSON content')
@@ -40,6 +41,10 @@ export const UploadCredentialsResponse = zod.object({
 /**
  * @summary Start OAuth flow, returns auth URL
  */
+export const StartAuthQueryParams = zod.object({
+  "workspaceId": zod.coerce.string()
+})
+
 export const StartAuthResponse = zod.object({
   "authUrl": zod.string(),
   "logs": zod.array(zod.object({
@@ -54,6 +59,7 @@ export const StartAuthResponse = zod.object({
  * @summary Exchange an OAuth authorization code for tokens
  */
 export const ExchangeAuthCodeBody = zod.object({
+  "workspaceId": zod.string().describe('Identifies which workspace\'s token store to write to'),
   "code": zod.string().describe('OAuth authorization code returned by Google')
 })
 
@@ -71,6 +77,10 @@ export const ExchangeAuthCodeResponse = zod.object({
 /**
  * @summary Get current authentication status
  */
+export const GetAuthStatusQueryParams = zod.object({
+  "workspaceId": zod.coerce.string()
+})
+
 export const GetAuthStatusResponse = zod.object({
   "authenticated": zod.boolean(),
   "hasCredentials": zod.boolean(),
@@ -87,6 +97,10 @@ export const GetAuthStatusResponse = zod.object({
 /**
  * @summary Clear stored token
  */
+export const LogoutQueryParams = zod.object({
+  "workspaceId": zod.coerce.string()
+})
+
 export const LogoutResponse = zod.object({
   "success": zod.boolean(),
   "message": zod.string(),
@@ -101,6 +115,10 @@ export const LogoutResponse = zod.object({
 /**
  * @summary Get token info including email and scopes
  */
+export const GetTokenInfoQueryParams = zod.object({
+  "workspaceId": zod.coerce.string()
+})
+
 export const GetTokenInfoResponse = zod.object({
   "email": zod.string(),
   "scopes": zod.array(zod.string()),
@@ -117,6 +135,10 @@ export const GetTokenInfoResponse = zod.object({
 /**
  * @summary Test Gmail API connection
  */
+export const TestConnectionQueryParams = zod.object({
+  "workspaceId": zod.coerce.string()
+})
+
 export const TestConnectionResponse = zod.object({
   "success": zod.boolean(),
   "message": zod.string(),
@@ -136,6 +158,7 @@ export const TestConnectionResponse = zod.object({
  * @summary Send an email via Gmail API
  */
 export const SendEmailBody = zod.object({
+  "workspaceId": zod.string().optional().describe('Identifies which workspace\'s Gmail connection to send with'),
   "from": zod.string(),
   "displayName": zod.string().optional().describe('Optional sender display name shown in the From header'),
   "to": zod.string(),

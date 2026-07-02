@@ -26,9 +26,14 @@ import type {
   CredentialsInput,
   EmailInput,
   ErrorResult,
+  GetAuthStatusParams,
+  GetTokenInfoParams,
   HealthStatus,
+  LogoutParams,
   OperationResult,
   SendResult,
+  StartAuthParams,
+  TestConnectionParams,
   TestResult,
   TokenInfo
 } from './api.schemas';
@@ -208,20 +213,27 @@ export const useUploadCredentials = <TError = ErrorType<ErrorResult>,
       return useMutation(getUploadCredentialsMutationOptions(options));
     }
 
-export const getStartAuthUrl = () => {
+export const getStartAuthUrl = (params: StartAuthParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/gmail/auth/start`
+  return stringifiedParams.length > 0 ? `/api/gmail/auth/start?${stringifiedParams}` : `/api/gmail/auth/start`
 }
 
 /**
  * @summary Start OAuth flow, returns auth URL
  */
-export const startAuth = async ( options?: RequestInit): Promise<AuthStartResult> => {
+export const startAuth = async (params: StartAuthParams, options?: RequestInit): Promise<AuthStartResult> => {
 
-  return customFetch<AuthStartResult>(getStartAuthUrl(),
+  return customFetch<AuthStartResult>(getStartAuthUrl(params),
   {
     ...options,
     method: 'GET'
@@ -234,23 +246,23 @@ export const startAuth = async ( options?: RequestInit): Promise<AuthStartResult
 
 
 
-export const getStartAuthQueryKey = () => {
+export const getStartAuthQueryKey = (params?: StartAuthParams,) => {
     return [
-    `/api/gmail/auth/start`
+    `/api/gmail/auth/start`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getStartAuthQueryOptions = <TData = Awaited<ReturnType<typeof startAuth>>, TError = ErrorType<ErrorResult>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof startAuth>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getStartAuthQueryOptions = <TData = Awaited<ReturnType<typeof startAuth>>, TError = ErrorType<ErrorResult>>(params: StartAuthParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof startAuth>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getStartAuthQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getStartAuthQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof startAuth>>> = ({ signal }) => startAuth({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof startAuth>>> = ({ signal }) => startAuth(params, { signal, ...requestOptions });
 
 
 
@@ -268,11 +280,11 @@ export type StartAuthQueryError = ErrorType<ErrorResult>
  */
 
 export function useStartAuth<TData = Awaited<ReturnType<typeof startAuth>>, TError = ErrorType<ErrorResult>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof startAuth>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ params: StartAuthParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof startAuth>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getStartAuthQueryOptions(options)
+  const queryOptions = getStartAuthQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
@@ -355,20 +367,27 @@ export const useExchangeAuthCode = <TError = ErrorType<ErrorResult>,
       return useMutation(getExchangeAuthCodeMutationOptions(options));
     }
 
-export const getGetAuthStatusUrl = () => {
+export const getGetAuthStatusUrl = (params: GetAuthStatusParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/gmail/auth/status`
+  return stringifiedParams.length > 0 ? `/api/gmail/auth/status?${stringifiedParams}` : `/api/gmail/auth/status`
 }
 
 /**
  * @summary Get current authentication status
  */
-export const getAuthStatus = async ( options?: RequestInit): Promise<AuthStatus> => {
+export const getAuthStatus = async (params: GetAuthStatusParams, options?: RequestInit): Promise<AuthStatus> => {
 
-  return customFetch<AuthStatus>(getGetAuthStatusUrl(),
+  return customFetch<AuthStatus>(getGetAuthStatusUrl(params),
   {
     ...options,
     method: 'GET'
@@ -381,23 +400,23 @@ export const getAuthStatus = async ( options?: RequestInit): Promise<AuthStatus>
 
 
 
-export const getGetAuthStatusQueryKey = () => {
+export const getGetAuthStatusQueryKey = (params?: GetAuthStatusParams,) => {
     return [
-    `/api/gmail/auth/status`
+    `/api/gmail/auth/status`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetAuthStatusQueryOptions = <TData = Awaited<ReturnType<typeof getAuthStatus>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAuthStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetAuthStatusQueryOptions = <TData = Awaited<ReturnType<typeof getAuthStatus>>, TError = ErrorType<unknown>>(params: GetAuthStatusParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAuthStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetAuthStatusQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getGetAuthStatusQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAuthStatus>>> = ({ signal }) => getAuthStatus({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAuthStatus>>> = ({ signal }) => getAuthStatus(params, { signal, ...requestOptions });
 
 
 
@@ -415,11 +434,11 @@ export type GetAuthStatusQueryError = ErrorType<unknown>
  */
 
 export function useGetAuthStatus<TData = Awaited<ReturnType<typeof getAuthStatus>>, TError = ErrorType<unknown>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAuthStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ params: GetAuthStatusParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAuthStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getGetAuthStatusQueryOptions(options)
+  const queryOptions = getGetAuthStatusQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
@@ -432,20 +451,27 @@ export function useGetAuthStatus<TData = Awaited<ReturnType<typeof getAuthStatus
 
 
 
-export const getLogoutUrl = () => {
+export const getLogoutUrl = (params: LogoutParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/gmail/auth/logout`
+  return stringifiedParams.length > 0 ? `/api/gmail/auth/logout?${stringifiedParams}` : `/api/gmail/auth/logout`
 }
 
 /**
  * @summary Clear stored token
  */
-export const logout = async ( options?: RequestInit): Promise<OperationResult> => {
+export const logout = async (params: LogoutParams, options?: RequestInit): Promise<OperationResult> => {
 
-  return customFetch<OperationResult>(getLogoutUrl(),
+  return customFetch<OperationResult>(getLogoutUrl(params),
   {
     ...options,
     method: 'DELETE'
@@ -458,8 +484,8 @@ export const logout = async ( options?: RequestInit): Promise<OperationResult> =
 
 
 export const getLogoutMutationOptions = <TError = ErrorType<unknown>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError,void, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError,{params: LogoutParams}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError,{params: LogoutParams}, TContext> => {
 
 const mutationKey = ['logout'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -471,10 +497,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof logout>>, void> = () => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof logout>>, {params: LogoutParams}> = (props) => {
+          const {params} = props ?? {};
 
-
-          return  logout(requestOptions)
+          return  logout(params,requestOptions)
         }
 
 
@@ -492,30 +518,37 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
  * @summary Clear stored token
  */
 export const useLogout = <TError = ErrorType<unknown>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof logout>>, TError,{params: LogoutParams}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof logout>>,
         TError,
-        void,
+        {params: LogoutParams},
         TContext
       > => {
       return useMutation(getLogoutMutationOptions(options));
     }
 
-export const getGetTokenInfoUrl = () => {
+export const getGetTokenInfoUrl = (params: GetTokenInfoParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/gmail/token-info`
+  return stringifiedParams.length > 0 ? `/api/gmail/token-info?${stringifiedParams}` : `/api/gmail/token-info`
 }
 
 /**
  * @summary Get token info including email and scopes
  */
-export const getTokenInfo = async ( options?: RequestInit): Promise<TokenInfo> => {
+export const getTokenInfo = async (params: GetTokenInfoParams, options?: RequestInit): Promise<TokenInfo> => {
 
-  return customFetch<TokenInfo>(getGetTokenInfoUrl(),
+  return customFetch<TokenInfo>(getGetTokenInfoUrl(params),
   {
     ...options,
     method: 'GET'
@@ -528,23 +561,23 @@ export const getTokenInfo = async ( options?: RequestInit): Promise<TokenInfo> =
 
 
 
-export const getGetTokenInfoQueryKey = () => {
+export const getGetTokenInfoQueryKey = (params?: GetTokenInfoParams,) => {
     return [
-    `/api/gmail/token-info`
+    `/api/gmail/token-info`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetTokenInfoQueryOptions = <TData = Awaited<ReturnType<typeof getTokenInfo>>, TError = ErrorType<ErrorResult>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getTokenInfo>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetTokenInfoQueryOptions = <TData = Awaited<ReturnType<typeof getTokenInfo>>, TError = ErrorType<ErrorResult>>(params: GetTokenInfoParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getTokenInfo>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetTokenInfoQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getGetTokenInfoQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTokenInfo>>> = ({ signal }) => getTokenInfo({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTokenInfo>>> = ({ signal }) => getTokenInfo(params, { signal, ...requestOptions });
 
 
 
@@ -562,11 +595,11 @@ export type GetTokenInfoQueryError = ErrorType<ErrorResult>
  */
 
 export function useGetTokenInfo<TData = Awaited<ReturnType<typeof getTokenInfo>>, TError = ErrorType<ErrorResult>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getTokenInfo>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ params: GetTokenInfoParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getTokenInfo>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getGetTokenInfoQueryOptions(options)
+  const queryOptions = getGetTokenInfoQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
@@ -579,20 +612,27 @@ export function useGetTokenInfo<TData = Awaited<ReturnType<typeof getTokenInfo>>
 
 
 
-export const getTestConnectionUrl = () => {
+export const getTestConnectionUrl = (params: TestConnectionParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/gmail/test`
+  return stringifiedParams.length > 0 ? `/api/gmail/test?${stringifiedParams}` : `/api/gmail/test`
 }
 
 /**
  * @summary Test Gmail API connection
  */
-export const testConnection = async ( options?: RequestInit): Promise<TestResult> => {
+export const testConnection = async (params: TestConnectionParams, options?: RequestInit): Promise<TestResult> => {
 
-  return customFetch<TestResult>(getTestConnectionUrl(),
+  return customFetch<TestResult>(getTestConnectionUrl(params),
   {
     ...options,
     method: 'GET'
@@ -605,23 +645,23 @@ export const testConnection = async ( options?: RequestInit): Promise<TestResult
 
 
 
-export const getTestConnectionQueryKey = () => {
+export const getTestConnectionQueryKey = (params?: TestConnectionParams,) => {
     return [
-    `/api/gmail/test`
+    `/api/gmail/test`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getTestConnectionQueryOptions = <TData = Awaited<ReturnType<typeof testConnection>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof testConnection>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getTestConnectionQueryOptions = <TData = Awaited<ReturnType<typeof testConnection>>, TError = ErrorType<unknown>>(params: TestConnectionParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof testConnection>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getTestConnectionQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getTestConnectionQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof testConnection>>> = ({ signal }) => testConnection({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof testConnection>>> = ({ signal }) => testConnection(params, { signal, ...requestOptions });
 
 
 
@@ -639,11 +679,11 @@ export type TestConnectionQueryError = ErrorType<unknown>
  */
 
 export function useTestConnection<TData = Awaited<ReturnType<typeof testConnection>>, TError = ErrorType<unknown>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof testConnection>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ params: TestConnectionParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof testConnection>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getTestConnectionQueryOptions(options)
+  const queryOptions = getTestConnectionQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 

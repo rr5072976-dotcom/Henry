@@ -57,6 +57,12 @@ paths:
       operationId: startAuth
       tags: [gmail]
       summary: Start OAuth flow, returns auth URL
+      parameters:
+        - name: workspaceId
+          in: query
+          required: true
+          schema:
+            type: string
       responses:
         "200":
           description: Auth URL generated
@@ -107,6 +113,12 @@ paths:
       operationId: getAuthStatus
       tags: [gmail]
       summary: Get current authentication status
+      parameters:
+        - name: workspaceId
+          in: query
+          required: true
+          schema:
+            type: string
       responses:
         "200":
           description: Auth status
@@ -120,6 +132,12 @@ paths:
       operationId: logout
       tags: [gmail]
       summary: Clear stored token
+      parameters:
+        - name: workspaceId
+          in: query
+          required: true
+          schema:
+            type: string
       responses:
         "200":
           description: Logged out
@@ -133,6 +151,12 @@ paths:
       operationId: getTokenInfo
       tags: [gmail]
       summary: Get token info including email and scopes
+      parameters:
+        - name: workspaceId
+          in: query
+          required: true
+          schema:
+            type: string
       responses:
         "200":
           description: Token information
@@ -152,6 +176,12 @@ paths:
       operationId: testConnection
       tags: [gmail]
       summary: Test Gmail API connection
+      parameters:
+        - name: workspaceId
+          in: query
+          required: true
+          schema:
+            type: string
       responses:
         "200":
           description: Connection test result
@@ -204,24 +234,35 @@ components:
     CredentialsInput:
       type: object
       properties:
+        workspaceId:
+          type: string
+          description: Identifies which workspace's credentials store to write to
         credentials:
           type: object
           description: Raw Google OAuth credentials JSON content
       required:
+        - workspaceId
         - credentials
 
     AuthCodeInput:
       type: object
       properties:
+        workspaceId:
+          type: string
+          description: Identifies which workspace's token store to write to
         code:
           type: string
           description: OAuth authorization code returned by Google
       required:
+        - workspaceId
         - code
 
     EmailInput:
       type: object
       properties:
+        workspaceId:
+          type: string
+          description: Identifies which workspace's Gmail connection to send with
         from:
           type: string
         displayName:

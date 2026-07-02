@@ -31,8 +31,21 @@ function findWorkspaceRoot(): string {
 }
 
 const STORAGE_DIR = path.join(findWorkspaceRoot(), ".gmail-tester-data");
-const CREDENTIALS_FILE = path.join(STORAGE_DIR, "credentials.json");
-const TOKEN_FILE = path.join(STORAGE_DIR, "token.json");
+
+/** Sanitize a workspace id so it's safe to use as part of a filename. */
+function sanitizeWorkspaceId(workspaceId: string): string {
+  const cleaned = workspaceId.replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!cleaned) throw new Error("Invalid workspaceId");
+  return cleaned;
+}
+
+function credentialsFilePath(workspaceId: string): string {
+  return path.join(STORAGE_DIR, `credentials-${sanitizeWorkspaceId(workspaceId)}.json`);
+}
+
+function tokenFilePath(workspaceId: string): string {
+  return path.join(STORAGE_DIR, `token-${sanitizeWorkspaceId(workspaceId)}.json`);
+}
 
 // Gmail scopes — send + readonly so we can verify the connection
 const SCOPES = [
@@ -67,24 +80,38 @@ function ensureStorageDir() {
   }
 }
 
-/** Read and parse credentials JSON from disk, or return null. */
-function loadCredentials(): Record<string, unknown> | null {
+/** Read and parse credentials JSON from disk for a given workspace, or return null. */
+function loadCredentials(workspaceId: string): Record<string, unknown> | null {
   try {
-    if (!fs.existsSync(CREDENTIALS_FILE)) return null;
-    return JSON.parse(fs.readFileSync(CREDENTIALS_FILE, "utf-8"));
+    const file = credentialsFilePath(workspaceId);
+    if (!fs.existsSync(file)) return null;
+    return JSON.parse(fs.readFileSync(file, "utf-8"));
   } catch {
     return null;
   }
 }
 
-/** Read and parse stored OAuth token from disk, or return null. */
-function loadToken(): Record<string, unknown> | null {
+/** Read and parse stored OAuth token from disk for a given workspace, or return null. */
+function loadToken(workspaceId: string): Record<string, unknown> | null {
   try {
-    if (!fs.existsSync(TOKEN_FILE)) return null;
-    return JSON.parse(fs.readFileSync(TOKEN_FILE, "utf-8"));
+    const file = tokenFilePath(workspaceId);
+    if (!fs.existsSync(file)) return null;
+    return JSON.parse(fs.readFileSync(file, "utf-8"));
   } catch {
     return null;
   }
+}
+
+/** Extract and validate workspaceId from a request (query for GET/DELETE, body for POST). */
+function getWorkspaceId(req: Request): string | null {
+  const raw = (req.body as Record<string, unknown> | undefined)?.workspaceId ?? req.query.workspaceId;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    sanitizeWorkspaceId(raw);
+  } catch {
+    return null;
+  }
+  return raw;
 }
 
 /**
@@ -132,6 +159,14 @@ router.post("/credentials", (req: Request, res: Response) => {
   const logs: LogEntry[] = [];
   try {
     logs.push(log("info", "Received credentials upload request"));
+
+    const workspaceId = getWorkspaceId(req);
+    if (!workspaceId) {
+      logs.push(log("error", "Missing or invalid 'workspaceId'"));
+      res.status(400).json({ error: "workspaceId is required", logs });
+      return;
+    }
+    logs.push(log("info", `Workspace: ${workspaceId}`));
     logs.push(log("info", "Validating credentials structure..."));
 
     const { credentials } = req.body as { credentials?: Record<string, unknown> };
@@ -165,8 +200,9 @@ router.post("/credentials", (req: Request, res: Response) => {
     );
 
     ensureStorageDir();
-    fs.writeFileSync(CREDENTIALS_FILE, JSON.stringify(credentials, null, 2), "utf-8");
-    logs.push(log("success", `Credentials saved to ${CREDENTIALS_FILE}`));
+    const credentialsFile = credentialsFilePath(workspaceId);
+    fs.writeFileSync(credentialsFile, JSON.stringify(credentials, null, 2), "utf-8");
+    logs.push(log("success", `Credentials saved to ${credentialsFile}`));
 
     res.json({ success: true, message: "Credentials loaded successfully", logs });
   } catch (err) {
@@ -185,7 +221,15 @@ router.get("/auth/start", (req: Request, res: Response) => {
   try {
     logs.push(log("info", "Initiating OAuth 2.0 authorization flow"));
 
-    const credentials = loadCredentials();
+    const workspaceId = getWorkspaceId(req);
+    if (!workspaceId) {
+      logs.push(log("error", "Missing or invalid 'workspaceId'"));
+      res.status(400).json({ error: "workspaceId is required", logs });
+      return;
+    }
+    logs.push(log("info", `Workspace: ${workspaceId}`));
+
+    const credentials = loadCredentials(workspaceId);
     if (!credentials) {
       logs.push(log("error", "No credentials file found on disk"));
       res.status(400).json({ error: "No credentials loaded. Upload credentials first.", logs });
@@ -230,9 +274,17 @@ router.post("/auth/exchange", async (req: Request, res: Response) => {
       return;
     }
 
+    const workspaceId = getWorkspaceId(req);
+    if (!workspaceId) {
+      logs.push(log("error", "Missing or invalid 'workspaceId'"));
+      res.status(400).json({ success: false, error: "workspaceId is required", logs });
+      return;
+    }
+    logs.push(log("info", `Workspace: ${workspaceId}`));
+
     logs.push(log("info", "Frontend delivered authorization code — starting token exchange"));
 
-    const credentials = loadCredentials();
+    const credentials = loadCredentials(workspaceId);
     if (!credentials) {
       logs.push(log("error", "No credentials found on server"));
       res.status(400).json({ success: false, error: "No credentials loaded. Upload credentials first.", logs });
@@ -301,14 +353,14 @@ router.post("/auth/exchange", async (req: Request, res: Response) => {
 
     // Merge with any existing token — preserve refresh_token if new response omits it
     ensureStorageDir();
-    const existing = loadToken() as Record<string, unknown> | null;
+    const existing = loadToken(workspaceId) as Record<string, unknown> | null;
     const merged = { ...(existing ?? {}), ...(tokens as Record<string, unknown>) };
     if (!tokens.refresh_token && existing?.refresh_token) {
       merged.refresh_token = existing.refresh_token;
       logs.push(log("info", "Preserved existing refresh_token (not returned in this exchange)"));
     }
 
-    fs.writeFileSync(TOKEN_FILE, JSON.stringify(merged, null, 2), "utf-8");
+    fs.writeFileSync(tokenFilePath(workspaceId), JSON.stringify(merged, null, 2), "utf-8");
     logs.push(log("success", "Token persisted to disk — you are now authenticated."));
 
     res.json({ success: true, logs });
@@ -332,10 +384,17 @@ router.get("/auth/status", (req: Request, res: Response) => {
   try {
     logs.push(log("info", "Checking authentication status..."));
 
-    const hasCredentials = fs.existsSync(CREDENTIALS_FILE);
+    const workspaceId = getWorkspaceId(req);
+    if (!workspaceId) {
+      logs.push(log("error", "Missing or invalid 'workspaceId'"));
+      res.status(400).json({ authenticated: false, hasCredentials: false, email: null, expiresAt: null, error: "workspaceId is required", logs });
+      return;
+    }
+
+    const hasCredentials = fs.existsSync(credentialsFilePath(workspaceId));
     logs.push(log(hasCredentials ? "info" : "warning", `Credentials file: ${hasCredentials ? "found" : "not found"}`));
 
-    const token = loadToken() as { access_token?: string; expiry_date?: number } | null;
+    const token = loadToken(workspaceId) as { access_token?: string; expiry_date?: number } | null;
     const hasToken = !!token?.access_token;
     logs.push(log(hasToken ? "info" : "warning", `Token file: ${hasToken ? "found" : "not found"}`));
 
@@ -371,8 +430,16 @@ router.delete("/auth/logout", (req: Request, res: Response) => {
   try {
     logs.push(log("info", "Processing logout request..."));
 
-    if (fs.existsSync(TOKEN_FILE)) {
-      fs.unlinkSync(TOKEN_FILE);
+    const workspaceId = getWorkspaceId(req);
+    if (!workspaceId) {
+      logs.push(log("error", "Missing or invalid 'workspaceId'"));
+      res.status(400).json({ success: false, message: "workspaceId is required", logs });
+      return;
+    }
+
+    const tokenFile = tokenFilePath(workspaceId);
+    if (fs.existsSync(tokenFile)) {
+      fs.unlinkSync(tokenFile);
       logs.push(log("success", "Token file deleted from disk"));
     } else {
       logs.push(log("info", "No token file found — already logged out"));

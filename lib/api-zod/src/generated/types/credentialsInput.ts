@@ -8,6 +8,8 @@
 import type { CredentialsInputCredentials } from './credentialsInputCredentials';
 
 export interface CredentialsInput {
+  /** Identifies which workspace's credentials store to write to */
+  workspaceId: string;
   /** Raw Google OAuth credentials JSON content */
   credentials: CredentialsInputCredentials;
 }

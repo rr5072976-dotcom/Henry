@@ -15,16 +15,22 @@ export interface HealthStatus {
 export type CredentialsInputCredentials = { [key: string]: unknown };
 
 export interface CredentialsInput {
+  /** Identifies which workspace's credentials store to write to */
+  workspaceId: string;
   /** Raw Google OAuth credentials JSON content */
   credentials: CredentialsInputCredentials;
 }
 
 export interface AuthCodeInput {
+  /** Identifies which workspace's token store to write to */
+  workspaceId: string;
   /** OAuth authorization code returned by Google */
   code: string;
 }
 
 export interface EmailInput {
+  /** Identifies which workspace's Gmail connection to send with */
+  workspaceId?: string;
   from: string;
   /** Optional sender display name shown in the From header */
   displayName?: string;
@@ -110,4 +116,24 @@ export interface SendResult {
   httpStatus: number;
   logs: LogEntry[];
 }
+
+export type StartAuthParams = {
+workspaceId: string;
+};
+
+export type GetAuthStatusParams = {
+workspaceId: string;
+};
+
+export type LogoutParams = {
+workspaceId: string;
+};
+
+export type GetTokenInfoParams = {
+workspaceId: string;
+};
+
+export type TestConnectionParams = {
+workspaceId: string;
+};
 

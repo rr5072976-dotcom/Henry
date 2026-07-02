@@ -7,6 +7,8 @@
  */
 
 export interface AuthCodeInput {
+  /** Identifies which workspace's token store to write to */
+  workspaceId: string;
   /** OAuth authorization code returned by Google */
   code: string;
 }
