@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
   Mail,
@@ -38,6 +39,7 @@ import {
   TerminalSquare,
   Zap,
   KeyRound,
+  Eye,
 } from "lucide-react";
 
 // Helper to extract logs from any API response or error
@@ -585,6 +587,19 @@ export function Home() {
     if (hasCreds) setSetupOpen(false);
   }, [hasCreds]);
 
+  // ---------------------------------------------------------------------
+  // PDF HTML preview (sample tag values so you can eyeball the render)
+  // ---------------------------------------------------------------------
+  const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
+  const samplePdfVars: Record<string, string> = {
+    EMAIL: "jane.doe@example.com",
+    NAME: "Jane Doe",
+    INVOICE: randomInvoice(),
+    NUMBER: randomNumberTag(),
+    AMOUNT: randomAmount(),
+  };
+  const pdfPreviewHtml = applyTags(compose.pdfHtml, samplePdfVars);
+
   const redirectUri = `${window.location.origin}/callback`;
   const handleCopyRedirect = () => {
     navigator.clipboard.writeText(redirectUri);
@@ -868,9 +883,21 @@ export function Home() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
-                <Paperclip className="w-3.5 h-3.5" /> PDF Attachment <span className="text-muted-foreground/70 font-normal">(optional)</span>
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-muted-foreground flex items-center gap-1">
+                  <Paperclip className="w-3.5 h-3.5" /> PDF Attachment <span className="text-muted-foreground/70 font-normal">(optional)</span>
+                </label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPdfPreviewOpen(true)}
+                  disabled={!compose.pdfHtml.trim()}
+                  className="h-7 text-xs"
+                >
+                  <Eye className="w-3.5 h-3.5 mr-1.5" /> Preview
+                </Button>
+              </div>
               <p className="text-[11px] text-muted-foreground">
                 Paste HTML below. Tags like #NAME# are replaced per recipient before rendering. Attached as{" "}
                 <span className="font-mono">document.pdf</span>.
@@ -913,6 +940,32 @@ export function Home() {
           </Collapsible>
         </div>
       </div>
+
+      <Dialog open={pdfPreviewOpen} onOpenChange={setPdfPreviewOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>PDF Attachment Preview</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground -mt-2">
+            Rendered with sample values (Name: Jane Doe, Invoice/Number/Amount randomly generated) so you can check the
+            HTML is correct before sending. Actual values will differ per recipient.
+          </p>
+          <div className="rounded-md border border-border overflow-hidden bg-white">
+            {compose.pdfHtml.trim() ? (
+              <iframe
+                title="PDF HTML preview"
+                srcDoc={pdfPreviewHtml}
+                sandbox=""
+                className="w-full h-[60vh] bg-white"
+              />
+            ) : (
+              <div className="h-40 flex items-center justify-center text-sm text-muted-foreground">
+                No HTML to preview yet.
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
