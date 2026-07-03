@@ -462,14 +462,21 @@ router.get("/token-info", async (req: Request, res: Response) => {
   try {
     logs.push(log("info", "Fetching token information..."));
 
-    const credentials = loadCredentials();
+    const workspaceId = getWorkspaceId(req);
+    if (!workspaceId) {
+      logs.push(log("error", "Missing or invalid 'workspaceId'"));
+      res.status(400).json({ error: "workspaceId is required", logs });
+      return;
+    }
+
+    const credentials = loadCredentials(workspaceId);
     if (!credentials) {
       logs.push(log("error", "No credentials found on disk"));
       res.status(401).json({ error: "No credentials loaded. Upload credentials first.", logs });
       return;
     }
 
-    const token = loadToken();
+    const token = loadToken(workspaceId);
     if (!token) {
       logs.push(log("error", "No token found on disk — user must authenticate first"));
       res.status(401).json({ error: "Not authenticated. Please sign in first.", logs });
@@ -523,14 +530,21 @@ router.get("/test", async (req: Request, res: Response) => {
   try {
     logs.push(log("info", "Starting Gmail API connection test..."));
 
-    const credentials = loadCredentials();
+    const workspaceId = getWorkspaceId(req);
+    if (!workspaceId) {
+      logs.push(log("error", "Missing or invalid 'workspaceId'"));
+      res.json({ success: false, message: "workspaceId is required", logs });
+      return;
+    }
+
+    const credentials = loadCredentials(workspaceId);
     if (!credentials) {
       logs.push(log("error", "No credentials found"));
       res.json({ success: false, message: "No credentials loaded. Upload credentials first.", logs });
       return;
     }
 
-    const token = loadToken();
+    const token = loadToken(workspaceId);
     if (!token) {
       logs.push(log("error", "No token found — user must authenticate first"));
       res.json({ success: false, message: "Not authenticated. Please sign in first.", logs });
@@ -597,6 +611,13 @@ router.post("/send", async (req: Request, res: Response) => {
       return;
     }
 
+    const workspaceId = getWorkspaceId(req);
+    if (!workspaceId) {
+      logs.push(log("error", "Missing or invalid 'workspaceId'"));
+      res.status(400).json({ error: "workspaceId is required", logs });
+      return;
+    }
+
     const fromHeader = displayName ? `"${displayName.replace(/"/g, "'")}" <${from}>` : from;
 
     logs.push(log("info", `From    : ${fromHeader}`));
@@ -607,14 +628,14 @@ router.post("/send", async (req: Request, res: Response) => {
       logs.push(log("info", `Attachment: ${attachmentFilename || "document.pdf"} (${attachmentBase64.length} base64 chars)`));
     }
 
-    const credentials = loadCredentials();
+    const credentials = loadCredentials(workspaceId);
     if (!credentials) {
       logs.push(log("error", "No credentials found on disk"));
       res.status(401).json({ error: "No credentials loaded. Upload credentials first.", logs });
       return;
     }
 
-    const token = loadToken();
+    const token = loadToken(workspaceId);
     if (!token) {
       logs.push(log("error", "No token found — please authenticate first"));
       res.status(401).json({ error: "Not authenticated. Please sign in first.", logs });

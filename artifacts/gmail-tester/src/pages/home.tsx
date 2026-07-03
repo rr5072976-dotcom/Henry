@@ -40,6 +40,7 @@ import {
   Zap,
   KeyRound,
   Eye,
+  X,
 } from "lucide-react";
 
 // Helper to extract logs from any API response or error
@@ -164,7 +165,7 @@ export function Home() {
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isPolling, setIsPolling] = useState(false);
-  const [authEmail, setAuthEmail] = useState<string | null>(null);
+  const [authEmailByWorkspace, setAuthEmailByWorkspace] = useState<Record<number, string | null>>({});
 
   const appendLogs = useCallback((newLogs: LogEntry[]) => {
     if (newLogs.length > 0) {
@@ -195,25 +196,69 @@ export function Home() {
     }));
   };
 
+  const nextWorkspaceIdRef = useRef(2);
+
   const addWorkspace = () => {
-    const nextId = Math.max(...workspaces.map((w) => w.id)) + 1;
+    const nextId = nextWorkspaceIdRef.current++;
     setWorkspaces((prev) => [...prev, { id: nextId, name: `Workspace ${nextId}` }]);
     setComposeByWorkspace((prev) => ({ ...prev, [nextId]: defaultCompose() }));
     setPerRecipientByWorkspace((prev) => ({ ...prev, [nextId]: {} }));
     setBodyLinesByWorkspace((prev) => ({ ...prev, [nextId]: null }));
+    setAuthEmailByWorkspace((prev) => ({ ...prev, [nextId]: null }));
     setActiveWorkspaceId(nextId);
+  };
+
+  const closeWorkspace = (id: number) => {
+    if (workspaces.length <= 1) {
+      toast({ title: "Can't close the last workspace", variant: "destructive" });
+      return;
+    }
+    const remaining = workspaces.filter((w) => w.id !== id);
+    setWorkspaces(remaining);
+    setComposeByWorkspace((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setPerRecipientByWorkspace((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setBodyLinesByWorkspace((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setAuthEmailByWorkspace((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    if (activeWorkspaceId === id) {
+      setActiveWorkspaceId(remaining[remaining.length - 1].id);
+    }
   };
 
   // ---------------------------------------------------------------------
   // Auth status
   // ---------------------------------------------------------------------
-  const { data: authStatus, refetch: refetchAuth } = useGetAuthStatus({
-    query: {
-      enabled: true,
-      refetchInterval: isPolling ? 3000 : false,
-      queryKey: getGetAuthStatusQueryKey(),
+  const workspaceId = String(activeWorkspaceId);
+  const authEmail = authEmailByWorkspace[activeWorkspaceId] ?? null;
+  const setAuthEmail = (email: string | null) => {
+    setAuthEmailByWorkspace((prev) => ({ ...prev, [activeWorkspaceId]: email }));
+  };
+
+  const { data: authStatus, refetch: refetchAuth } = useGetAuthStatus(
+    { workspaceId },
+    {
+      query: {
+        enabled: true,
+        refetchInterval: isPolling ? 3000 : false,
+        queryKey: getGetAuthStatusQueryKey({ workspaceId }),
+      },
     },
-  });
+  );
 
   useEffect(() => {
     if (isPolling && authStatus?.authenticated) {
@@ -226,9 +271,10 @@ export function Home() {
   const hasCreds = !!authStatus?.hasCredentials;
 
   // Fetch the authenticated email once signed in
-  const { refetch: getTokenInfo, isFetching: isGettingToken } = useGetTokenInfo({
-    query: { enabled: false, queryKey: getGetTokenInfoQueryKey() },
-  });
+  const { refetch: getTokenInfo, isFetching: isGettingToken } = useGetTokenInfo(
+    { workspaceId },
+    { query: { enabled: false, queryKey: getGetTokenInfoQueryKey({ workspaceId }) } },
+  );
 
   useEffect(() => {
     if (isAuth && !authEmail) {
@@ -241,7 +287,7 @@ export function Home() {
     }
     if (!isAuth) setAuthEmail(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuth]);
+  }, [isAuth, activeWorkspaceId]);
 
   // ---------------------------------------------------------------------
   // Credentials upload (drag & drop / click to browse)
@@ -273,7 +319,7 @@ export function Home() {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(reader.result as string);
-        uploadCreds.mutate({ data: { credentials: parsed } });
+        uploadCreds.mutate({ data: { workspaceId, credentials: parsed } });
       } catch {
         toast({ title: "Invalid JSON file", variant: "destructive" });
         appendLogs([
@@ -294,9 +340,10 @@ export function Home() {
   // ---------------------------------------------------------------------
   // Sign in / out
   // ---------------------------------------------------------------------
-  const { refetch: startAuth, isFetching: isStartingAuth } = useStartAuth({
-    query: { enabled: false, queryKey: getStartAuthQueryKey() },
-  });
+  const { refetch: startAuth, isFetching: isStartingAuth } = useStartAuth(
+    { workspaceId },
+    { query: { enabled: false, queryKey: getStartAuthQueryKey({ workspaceId }) } },
+  );
 
   const handleSignIn = async () => {
     try {
@@ -332,9 +379,10 @@ export function Home() {
   });
 
   // Diagnostics
-  const { refetch: testConn, isFetching: isTesting } = useTestConnection({
-    query: { enabled: false, queryKey: getTestConnectionQueryKey() },
-  });
+  const { refetch: testConn, isFetching: isTesting } = useTestConnection(
+    { workspaceId },
+    { query: { enabled: false, queryKey: getTestConnectionQueryKey({ workspaceId }) } },
+  );
 
   const handleTestConnection = async () => {
     try {
@@ -388,7 +436,7 @@ export function Home() {
       const res = await fetch("/api/gmail/auth/exchange", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ code, workspaceId }),
       });
       const data = (await res.json()) as { success?: boolean; error?: string; logs?: LogEntry[] };
       if (data.logs) appendLogs(data.logs);
@@ -551,6 +599,7 @@ export function Home() {
       try {
         const res = await sendEmail.mutateAsync({
           data: {
+            workspaceId,
             from: authEmail,
             displayName: displayName || undefined,
             to: email,
@@ -645,7 +694,7 @@ export function Home() {
             {isPolling ? "Waiting for Auth..." : "Sign In with Google"}
           </Button>
           {isAuth && (
-            <Button size="icon" variant="ghost" onClick={() => logout.mutate()} disabled={logout.isPending} title="Sign out" className="h-8 w-8">
+            <Button size="icon" variant="ghost" onClick={() => logout.mutate({ params: { workspaceId } })} disabled={logout.isPending} title="Sign out" className="h-8 w-8">
               <PowerOff className="w-4 h-4" />
             </Button>
           )}
@@ -654,17 +703,30 @@ export function Home() {
 
       <div className="border-b border-border bg-card/60 px-4 flex items-center gap-1 h-9 shrink-0 overflow-x-auto">
         {workspaces.map((w) => (
-          <button
+          <div
             key={w.id}
-            onClick={() => setActiveWorkspaceId(w.id)}
-            className={`px-3 h-7 text-xs rounded-t-md border-b-2 transition-colors ${
+            className={`group flex items-center gap-1 pl-3 pr-1.5 h-7 text-xs rounded-t-md border-b-2 transition-colors ${
               w.id === activeWorkspaceId
                 ? "border-primary text-foreground bg-background"
                 : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
-            {w.name}
-          </button>
+            <button onClick={() => setActiveWorkspaceId(w.id)} className="whitespace-nowrap">
+              {w.name}
+            </button>
+            {workspaces.length > 1 && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeWorkspace(w.id);
+                }}
+                title={`Close ${w.name}`}
+                className="rounded-sm p-0.5 text-muted-foreground/60 opacity-0 group-hover:opacity-100 hover:text-foreground hover:bg-muted transition-opacity"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
         ))}
         <button onClick={addWorkspace} className="px-2 h-7 text-xs text-muted-foreground hover:text-foreground flex items-center gap-1">
           <Plus className="w-3 h-3" /> Add Tab
