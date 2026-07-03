@@ -113,9 +113,12 @@ function randomInvoice(): string {
   return `${digits(5)}-${letters}-${digits(4)}`;
 }
 
-/** Random integer between 11 and 15 (inclusive) */
+/** Random number with a digit length between 12 and 15 (inclusive), e.g. 529458294727 */
 function randomNumberTag(): string {
-  return String(randomInt(11, 15));
+  const length = randomInt(12, 15);
+  const first = String(randomInt(1, 9));
+  const rest = Array.from({ length: length - 1 }, () => String(randomInt(0, 9))).join("");
+  return first + rest;
 }
 
 /** Random amount between 200 and 899, with 2 decimal places e.g. 467.74 */
