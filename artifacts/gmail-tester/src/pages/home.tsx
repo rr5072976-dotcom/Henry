@@ -598,6 +598,7 @@ export function Home() {
   // ---------------------------------------------------------------------
   const sendEmail = useSendEmail();
   const [isSending, setIsSending] = useState(false);
+  const [sendStatus, setSendStatus] = useState<string | null>(null);
   const recipients = parseRecipients(compose.to);
 
   const handleSendAll = async () => {
@@ -619,7 +620,9 @@ export function Home() {
 
     let successCount = 0;
     let lineIndex = 0;
+    let recipientNum = 0;
     for (const raw of recipients) {
+      recipientNum++;
       const { name, email } = parseRecipientEntry(raw);
       const vars: Record<string, string> = {
         EMAIL: email,
@@ -631,10 +634,25 @@ export function Home() {
 
       const subject = applyTags(compose.subject, vars);
       const bodyOverride = perRecipientBody[email.toLowerCase()];
+      const usingLine = !bodyOverride && bodyLines ? lineIndex % bodyLines.length : null;
       const cycledBody = bodyLines ? bodyLines[lineIndex % bodyLines.length] : compose.body;
       const body = applyTags(bodyOverride ?? cycledBody, vars);
       if (!bodyOverride && bodyLines) lineIndex++;
       const displayName = applyTags(compose.senderDisplayName, vars);
+
+      const lineDescriptor = bodyOverride
+        ? "custom per-recipient body"
+        : usingLine !== null && bodyLines
+          ? `body line ${usingLine + 1} of ${bodyLines.length}`
+          : "the default body";
+      setSendStatus(`Sending ${recipientNum}/${recipients.length} to ${email} — using ${lineDescriptor}`);
+      appendLogs([
+        {
+          level: "info",
+          message: `[${recipientNum}/${recipients.length}] ${email} → using ${lineDescriptor}`,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
 
       let attachmentBase64: string | undefined;
       if (compose.pdfHtml.trim()) {
