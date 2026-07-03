@@ -128,34 +128,83 @@ function randomAmount(): string {
   return `${whole}.${String(cents).padStart(2, "0")}`;
 }
 
-/** Renders an HTML string into a hidden container and converts it to a base64 PDF via jsPDF + html2canvas. */
+/** Waits for all images inside a container to finish loading (or fail) so a canvas snapshot captures them. */
+function waitForImages(container: HTMLElement): Promise<void> {
+  const images = Array.from(container.querySelectorAll("img"));
+  if (images.length === 0) return Promise.resolve();
+  return Promise.all(
+    images.map((img) =>
+      img.complete
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            img.addEventListener("load", () => resolve(), { once: true });
+            img.addEventListener("error", () => resolve(), { once: true });
+          }),
+    ),
+  ).then(() => undefined);
+}
+
+/**
+ * Renders an HTML string into an on-page (but visually hidden) container, snapshots it with html2canvas,
+ * and embeds the resulting image into a jsPDF document. This mirrors what the browser preview shows far
+ * more reliably than jsPDF's built-in `.html()` renderer, which often produces a blank page for HTML using
+ * modern CSS (flexbox, gradients, custom fonts, etc.).
+ */
 async function generatePdfBase64(html: string): Promise<string> {
-  const { default: jsPDF } = await import("jspdf");
+  const [{ default: jsPDF }, { default: html2canvas }] = await Promise.all([
+    import("jspdf"),
+    import("html2canvas"),
+  ]);
+
   const container = document.createElement("div");
-  container.style.position = "fixed";
-  container.style.left = "-9999px";
+  container.style.position = "absolute";
+  container.style.left = "0";
   container.style.top = "0";
   container.style.width = "700px";
   container.style.background = "#ffffff";
   container.style.color = "#000000";
+  container.style.zIndex = "-1000";
+  container.style.opacity = "1";
+  container.style.visibility = "visible";
+  container.style.pointerEvents = "none";
   container.innerHTML = html;
   document.body.appendChild(container);
 
   try {
-    const doc = new jsPDF({ unit: "pt", format: "a4" });
-    await new Promise<void>((resolve, reject) => {
-      try {
-        doc.html(container, {
-          callback: () => resolve(),
-          x: 20,
-          y: 20,
-          width: 550,
-          windowWidth: 700,
-        });
-      } catch (e) {
-        reject(e);
-      }
+    await waitForImages(container);
+    // Give the browser a paint cycle so layout/fonts settle before the snapshot.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    const canvas = await html2canvas(container, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: "#ffffff",
+      windowWidth: 700,
     });
+
+    const imgData = canvas.toDataURL("image/png");
+    const doc = new jsPDF({ unit: "pt", format: "a4" });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 20;
+    const imgWidth = pageWidth - margin * 2;
+    const imgHeight = (canvas.height * imgWidth) / canvas.width;
+
+    if (imgHeight <= pageHeight - margin * 2) {
+      doc.addImage(imgData, "PNG", margin, margin, imgWidth, imgHeight);
+    } else {
+      // Content taller than one page — slice it across multiple pages.
+      let remainingHeight = imgHeight;
+      let offsetY = 0;
+      const usablePageHeight = pageHeight - margin * 2;
+      while (remainingHeight > 0) {
+        doc.addImage(imgData, "PNG", margin, margin - offsetY, imgWidth, imgHeight);
+        remainingHeight -= usablePageHeight;
+        offsetY += usablePageHeight;
+        if (remainingHeight > 0) doc.addPage();
+      }
+    }
+
     const dataUri = doc.output("datauristring");
     return dataUri.split(",")[1] ?? "";
   } finally {
