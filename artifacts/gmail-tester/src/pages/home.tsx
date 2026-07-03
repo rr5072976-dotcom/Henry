@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 
 import {
   useGetAuthStatus,
@@ -692,14 +692,31 @@ export function Home() {
   // PDF HTML preview (sample tag values so you can eyeball the render)
   // ---------------------------------------------------------------------
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
-  const samplePdfVars: Record<string, string> = {
-    EMAIL: "jane.doe@example.com",
-    NAME: "Jane Doe",
-    INVOICE: randomInvoice(),
-    NUMBER: randomNumberTag(),
-    AMOUNT: randomAmount(),
-  };
-  const pdfPreviewHtml = applyTags(compose.pdfHtml, samplePdfVars);
+  const [previewRecipientIndex, setPreviewRecipientIndex] = useState(0);
+
+  useEffect(() => {
+    if (pdfPreviewOpen) setPreviewRecipientIndex(0);
+  }, [pdfPreviewOpen]);
+
+  const previewRecipient = recipients[previewRecipientIndex];
+  const isRealPreviewRecipient = Boolean(previewRecipient);
+
+  const previewPdfVars = useMemo(() => {
+    const parsed = previewRecipient ? parseRecipientEntry(previewRecipient) : null;
+    const email = parsed?.email ?? "jane.doe@example.com";
+    const name = parsed?.name ?? capitalize(email.split("@")[0] ?? "Jane");
+    return {
+      EMAIL: email,
+      NAME: name,
+      INVOICE: randomInvoice(),
+      NUMBER: randomNumberTag(),
+      AMOUNT: randomAmount(),
+    };
+    // Regenerate only when the dialog opens or the selected recipient changes, not on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pdfPreviewOpen, previewRecipientIndex, previewRecipient]);
+
+  const pdfPreviewHtml = applyTags(compose.pdfHtml, previewPdfVars);
 
   const redirectUri = `${window.location.origin}/callback`;
   const handleCopyRedirect = () => {
@@ -1060,9 +1077,30 @@ export function Home() {
           <DialogHeader>
             <DialogTitle>PDF Attachment Preview</DialogTitle>
           </DialogHeader>
-          <p className="text-xs text-muted-foreground -mt-2">
-            Rendered with sample values (Name: Jane Doe, Invoice/Number/Amount randomly generated) so you can check the
-            HTML is correct before sending. Actual values will differ per recipient.
+          {recipients.length > 0 ? (
+            <div className="flex items-center gap-2 -mt-2">
+              <label className="text-xs text-muted-foreground shrink-0">Previewing for:</label>
+              <select
+                value={previewRecipientIndex}
+                onChange={(e) => setPreviewRecipientIndex(Number(e.target.value))}
+                className="flex-1 h-8 text-xs rounded-md border border-border bg-background px-2"
+              >
+                {recipients.map((r, i) => (
+                  <option key={`${r}-${i}`} value={i}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground -mt-2">
+              No recipients entered yet — showing a sample preview. Add recipients above to preview their actual PDF.
+            </p>
+          )}
+          <p className="text-[11px] text-muted-foreground">
+            {isRealPreviewRecipient
+              ? `Showing this recipient's actual NAME/EMAIL, with a fresh INVOICE/NUMBER/AMOUNT (regenerated per send).`
+              : `Rendered with sample values (Name: Jane Doe). Actual NAME/EMAIL will come from each recipient.`}
           </p>
           <div className="rounded-md border border-border overflow-hidden bg-white">
             {compose.pdfHtml.trim() ? (
